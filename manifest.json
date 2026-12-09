@@ -4,8 +4,8 @@
   "description": "Orthodontic clinical documentation system by Dr. Mohammed Homam Alsamman",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0d1b2a",
-  "theme_color": "#0d1b2a",
+  "background_color": "#0A0A0A",
+  "theme_color": "#0A0A0A",
   "orientation": "any",
   "lang": "en",
   "icons": [
