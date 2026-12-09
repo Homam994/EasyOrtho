@@ -1,6 +1,6 @@
 // EasyOrtho Service Worker
 // Build: 202605011148 — update this timestamp on every deploy to force cache refresh
-const VERSION = '202612071800';
+const VERSION = '202612071900';
 const CACHE    = 'easyortho-' + VERSION;
 
 // ── Core files to cache (ALL files must be listed here) ───────────────
