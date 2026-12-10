@@ -531,7 +531,7 @@ function applyNotationToCharts() {
     el.textContent = toothLabel(parseInt(el.dataset.fdi));
   });
   // IPR contact chart (Aligner Follow-Up)
-  if (typeof iprRender === 'function') iprRender();
+  if (typeof iprRenderAll === 'function') iprRenderAll();
 }
 
 function setNotation(system) {
@@ -877,6 +877,7 @@ function collectFormData(tab) {
         R('Attachments',     get('bond-attachments'));
         R('Buttons',         get('bond-buttons'));
         R('IPR',             radio('bond-ipr'));
+        iprSummaryRows('bond').forEach(([l, v]) => R(l, v));
         R('IPR details',     get('bond-ipr-notes'));
       }
 
@@ -970,6 +971,18 @@ function collectFormData(tab) {
       if(isChk('fuf-elastic-inst')) R('Elastic instructions','Proper use and timing instructed to the patient');
       R('Mechanics notes', get('fuf-mech-notes'));
 
+      if (radio('fuf-ipr')) {
+        S('IPR — Interproximal Reduction');
+        R('IPR', radio('fuf-ipr'));
+        iprSummaryRows('fuf').forEach(([l, v]) => R(l, v));
+        const iprM = [];
+        if (isChk('fuf-ipr-strips')) iprM.push('Strips');
+        if (isChk('fuf-ipr-disc'))   iprM.push('Disc');
+        if (isChk('fuf-ipr-bur'))    iprM.push('Bur');
+        if (iprM.length) R('IPR method', iprM.join(', '));
+        R('IPR notes', get('fuf-ipr-notes'));
+      }
+
       S('Progress Assessment');
       R('Alignment progress', radio('fuf-align-prog'));
       R('Patient compliance', radio('fuf-compliance'));
@@ -1005,12 +1018,7 @@ function collectFormData(tab) {
 
       S('Procedures This Visit');
       R('IPR',        radio('fua-ipr'));
-      if (IPR_ACTIVE_VALUES.includes(radio('fua-ipr'))) {
-        const iprS = iprSummary();
-        if (iprS.upper.length) R('IPR — Upper', iprS.upper.join(',  '));
-        if (iprS.lower.length) R('IPR — Lower', iprS.lower.join(',  '));
-        if (iprS.count)        R('IPR total', (iprS.total ? iprS.total + ' mm' : '— mm') + ' across ' + iprS.count + ' contact' + (iprS.count > 1 ? 's' : ''));
-      }
+      iprSummaryRows('fua').forEach(([l, v]) => R(l, v));
       R('IPR details',get('fua-ipr-detail'));
       const att=[];
       if(isChk('fua-att-add'))    att.push('Added');
@@ -1899,14 +1907,16 @@ function collectTabData(tab) {
     data['_lig_lower_short'] = [...ligSelectedTeeth.lower.short];
     data['_lig_lower_fig8']  = [...ligSelectedTeeth.lower.fig8];
     data['_fu_tad_fuf'] = fuTadState['fuf'];
+    data['_ipr_contacts'] = JSON.parse(JSON.stringify(iprState.fuf));
     const rb = {};
     rebondActions.forEach(a => { rb[a] = [...rebondChartSets[a]]; });
     data['_rebond_sets'] = rb;
   }
   if (tab === 'fu-aligner') {
     data['_fu_tad_fua'] = fuTadState['fua'];
-    data['_ipr_contacts'] = JSON.parse(JSON.stringify(iprContacts));
+    data['_ipr_contacts'] = JSON.parse(JSON.stringify(iprState.fua));
   }
+  if (tab === 'bond') data['_ipr_contacts'] = JSON.parse(JSON.stringify(iprState.bond));
   if (tab === 'tad') data['_tad_screws'] = JSON.parse(JSON.stringify(tadScrews));
   return data;
 }
@@ -2046,8 +2056,11 @@ function loadForm(tab) {
       return;
     }
     if(key==='_ipr_contacts'){
-      Object.keys(iprContacts).forEach(k => delete iprContacts[k]);
-      Object.assign(iprContacts, data[key] || {});
+      const ip = iprPrefixOfTab(tab);
+      if (ip) {
+        Object.keys(iprState[ip]).forEach(k => delete iprState[ip][k]);
+        Object.assign(iprState[ip], data[key] || {});
+      }
       return;
     }
     if(key==='_em_chart_sets'){
@@ -2157,7 +2170,7 @@ function loadForm(tab) {
     tadRenderTabs();
     tadSwitchScrew(0);
   }
-  if (tab === 'fu-aligner') iprRender();
+  { const ip = iprPrefixOfTab(tab); if (ip) iprRender(ip); }
 
   updateProgress();
   updateBondSummary();
@@ -2348,8 +2361,8 @@ function clearCurrentForm() {
   if(alignerPct)  alignerPct.textContent='Fill in aligner numbers above';
 
   // 3q-2. IPR contacts (Aligner Follow-Up)
-  Object.keys(iprContacts).forEach(k => delete iprContacts[k]);
-  iprRender();
+  iprClearAll();
+  iprRenderAll();
 
   // 3r. GMD change indicators
   ['fug-oj-change','fug-ob-change','fug-lfh-change'].forEach(id=>{
@@ -2606,13 +2619,23 @@ function toggleLigChart(arch) {
 
 
 // ══════════════════════════════════════════════════════════════
-// IPR CONTACT CHART — Aligner Follow-Up
-// Shown when IPR = "Done this visit" or "Partially done". The user selects
-// the contact areas BETWEEN adjacent teeth and records the IPR amount (mm).
+// IPR CONTACT CHART — shared by several tabs
+// The user selects the contact areas BETWEEN adjacent teeth and records
+// the IPR amount (mm) for each. One independent instance per prefix:
+//   fua  → Aligner Follow-Up  (radio name "fua-ipr")
+//   bond → Bond-Up / Aligner Start Session (radio name "bond-ipr")
+//   fuf  → Fixed Follow-Up (radio name "fuf-ipr")
+// To add another tab: add an entry to IPR_CFG + iprState, and put a block
+// with ids "<prefix>-ipr-chart-wrap / -row-upper / -row-lower / -list / -total".
 // State key = "<FDI a>-<FDI b>" (always FDI, so it survives notation changes)
 // ══════════════════════════════════════════════════════════════
-const IPR_ACTIVE_VALUES = ['Done this visit', 'Partially done'];
-const iprContacts = {};   // { "11-21": { arch:'upper', a:11, b:21, mm:'0.3' } }
+const IPR_CFG = {
+  fua:  { radio: 'fua-ipr',  tab: 'fu-aligner', active: ['Done this visit', 'Partially done'] },
+  bond: { radio: 'bond-ipr', tab: 'bond',       active: ['Done — Stage 1'] },
+  fuf:  { radio: 'fuf-ipr',  tab: 'fu-fixed',   active: ['Done this visit'] },
+};
+const iprState = { fua: {}, bond: {}, fuf: {} };   // { "11-21": { arch:'upper', a:11, b:21, mm:'0.3' } }
+const iprPrefixOfTab = tab => Object.keys(IPR_CFG).find(p => IPR_CFG[p].tab === tab);
 
 function iprPairs(arch) {
   const teeth = arch === 'upper' ? upperTeeth : lowerTeeth;
@@ -2626,15 +2649,19 @@ function iprFormatMm(v) {
   return isNaN(n) ? '' : String(parseFloat(n.toFixed(2)));
 }
 
-function iprRender() {
-  const wrap = document.getElementById('fua-ipr-chart-wrap');
+function iprRenderAll() { Object.keys(IPR_CFG).forEach(p => iprRender(p)); }
+function iprClearAll()  { Object.keys(iprState).forEach(p => Object.keys(iprState[p]).forEach(k => delete iprState[p][k])); }
+
+function iprRender(p) {
+  const wrap = document.getElementById(p + '-ipr-chart-wrap');
   if (!wrap) return;
-  const on = IPR_ACTIVE_VALUES.includes(radio('fua-ipr'));
+  const on = IPR_CFG[p].active.includes(radio(IPR_CFG[p].radio));
   wrap.style.display = on ? '' : 'none';
   if (!on) return;
+  const contacts = iprState[p];
 
   ['upper', 'lower'].forEach(arch => {
-    const row = document.getElementById('fua-ipr-row-' + arch);
+    const row = document.getElementById(`${p}-ipr-row-${arch}`);
     if (!row) return;
     row.innerHTML = '';
     const teeth = arch === 'upper' ? upperTeeth : lowerTeeth;
@@ -2648,38 +2675,40 @@ function iprRender() {
         const key  = num + '-' + next;
         const btn  = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'ipr-contact' + (i === 7 ? ' midline' : '') + (iprContacts[key] ? ' selected' : '');
+        btn.className = 'ipr-contact' + (i === 7 ? ' midline' : '') + (contacts[key] ? ' selected' : '');
         btn.dataset.key = key;
         btn.title = toothLabel(num) + ' / ' + toothLabel(next);
-        btn.textContent = iprContacts[key] ? (iprFormatMm(iprContacts[key].mm) || '•') : '';
-        btn.onclick = () => iprToggle(arch, num, next);
+        btn.textContent = contacts[key] ? (iprFormatMm(contacts[key].mm) || '•') : '';
+        btn.onclick = () => iprToggle(p, arch, num, next);
         row.appendChild(btn);
       }
     });
   });
-  iprRenderList();
+  iprRenderList(p);
 }
 
-function iprToggle(arch, a, b) {
+function iprToggle(p, arch, a, b) {
+  const contacts = iprState[p];
   const key = a + '-' + b;
-  const adding = !iprContacts[key];
-  if (adding) iprContacts[key] = { arch, a, b, mm: '' };
-  else delete iprContacts[key];
-  iprRender();
+  const adding = !contacts[key];
+  if (adding) contacts[key] = { arch, a, b, mm: '' };
+  else delete contacts[key];
+  iprRender(p);
   if (adding) {
-    const inp = document.querySelector(`#fua-ipr-list input[data-key="${key}"]`);
+    const inp = document.querySelector(`#${p}-ipr-list input[data-key="${key}"]`);
     if (inp) inp.focus({ preventScroll: true });
   }
 }
 
-function iprRenderList() {
-  const list = document.getElementById('fua-ipr-list');
+function iprRenderList(p) {
+  const list = document.getElementById(p + '-ipr-list');
   if (!list) return;
+  const contacts = iprState[p];
   list.innerHTML = '';
   ['upper', 'lower'].forEach(arch => {
     iprPairs(arch).forEach(([a, b]) => {
       const key = a + '-' + b;
-      const c = iprContacts[key];
+      const c = contacts[key];
       if (!c) return;
       const item = document.createElement('div');
       item.className = 'ipr-item';
@@ -2695,9 +2724,9 @@ function iprRenderList() {
       inp.setAttribute('inputmode', 'decimal');
       inp.oninput = () => {
         c.mm = inp.value;
-        const btn = document.querySelector(`#fua-ipr-chart-wrap .ipr-contact[data-key="${key}"]`);
+        const btn = document.querySelector(`#${p}-ipr-chart-wrap .ipr-contact[data-key="${key}"]`);
         if (btn) btn.textContent = iprFormatMm(c.mm) || '•';
-        iprRenderTotal();
+        iprRenderTotal(p);
       };
 
       const unit = document.createElement('span');
@@ -2705,20 +2734,20 @@ function iprRenderList() {
 
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'ipr-item-del'; del.title = 'Remove'; del.textContent = '✕';
-      del.onclick = () => iprToggle(arch, a, b);
+      del.onclick = () => iprToggle(p, arch, a, b);
 
       item.append(lbl, inp, unit, del);
       list.appendChild(item);
     });
   });
-  iprRenderTotal();
+  iprRenderTotal(p);
 }
 
-function iprSummary() {
+function iprSummary(p) {
   const out = { upper: [], lower: [], count: 0, total: 0 };
   ['upper', 'lower'].forEach(arch => {
     iprPairs(arch).forEach(([a, b]) => {
-      const c = iprContacts[a + '-' + b];
+      const c = iprState[p][a + '-' + b];
       if (!c) return;
       const mm = iprFormatMm(c.mm);
       out[arch].push(toothLabel(a) + '/' + toothLabel(b) + (mm ? ' ' + mm + ' mm' : ''));
@@ -2730,10 +2759,20 @@ function iprSummary() {
   return out;
 }
 
-function iprRenderTotal() {
-  const el = document.getElementById('fua-ipr-total');
+// Rows for the summary / print / copy: [[label, value], ...] (empty if IPR not active)
+function iprSummaryRows(p) {
+  if (!IPR_CFG[p].active.includes(radio(IPR_CFG[p].radio))) return [];
+  const s = iprSummary(p), rows = [];
+  if (s.upper.length) rows.push(['IPR — Upper', s.upper.join(',  ')]);
+  if (s.lower.length) rows.push(['IPR — Lower', s.lower.join(',  ')]);
+  if (s.count) rows.push(['IPR total', (s.total ? s.total + ' mm' : '— mm') + ' across ' + s.count + ' contact' + (s.count > 1 ? 's' : '')]);
+  return rows;
+}
+
+function iprRenderTotal(p) {
+  const el = document.getElementById(p + '-ipr-total');
   if (!el) return;
-  const s = iprSummary();
+  const s = iprSummary(p);
   el.textContent = s.count
     ? `Total IPR: ${s.total} mm — ${s.count} contact${s.count > 1 ? 's' : ''}`
     : '';
@@ -3717,7 +3756,7 @@ function cycleTab(dir) {
     if (name === 'plan-ext')            toggleExtChart();
 
     // IPR contact chart (Aligner Follow-Up)
-    if (name === 'fua-ipr')             iprRender();
+    if (name && name.endsWith('-ipr') && IPR_CFG[name.split('-')[0]]) iprRender(name.split('-')[0]);
 
     // TAD status
     if (id === 'fuf-has-tad')           toggleTadStatus('fuf');

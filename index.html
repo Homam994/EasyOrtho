@@ -1473,7 +1473,18 @@
             <label><input type="radio" name="bond-ipr" value="Planned — future visit"><span>Planned – future</span></label>
           </div>
         </div>
-        <div class="field"><label>IPR Details (if done)</label><input type="text" id="bond-ipr-notes" placeholder="e.g. 0.2mm between 12-11, 11-21, 21-22"></div>
+        <div class="field"><label>IPR Details (if done)</label><input type="text" id="bond-ipr-notes" placeholder="Additional IPR notes (optional)"></div>
+        <!-- IPR contact chart — shown when IPR = "Done — Stage 1" -->
+        <div id="bond-ipr-chart-wrap" class="ipr-box" style="display:none;">
+          <div class="ipr-box-title">IPR — select contact areas &amp; record amount (mm)</div>
+          <div class="ipr-arch-label">Upper</div>
+          <div class="ipr-row" id="bond-ipr-row-upper"></div>
+          <div class="ipr-arch-label">Lower</div>
+          <div class="ipr-row" id="bond-ipr-row-lower"></div>
+          <div class="ipr-hint">Tap the small box between two adjacent teeth to select that contact, then enter the amount in mm.</div>
+          <div class="ipr-list" id="bond-ipr-list"></div>
+          <div class="ipr-total" id="bond-ipr-total"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1955,6 +1966,45 @@
         <span>Proper use and timing of elastics instructed to the patient</span>
       </div>
       <div class="field"><label>Elastic Notes</label><textarea id="fuf-elastic-notes" placeholder="Elastic wear schedule, configuration details, patient concerns..."></textarea></div>
+    </div>
+  </div>
+
+  <div class="section-card" id="fuf-sec-ipr">
+    <div class="section-header" onclick="toggleSection('fuf-sec-ipr')">
+      <div class="section-icon gold">📐</div>
+      <div class="section-title">IPR — Interproximal Reduction</div>
+      <span class="chevron">▼</span>
+    </div>
+    <div class="section-body">
+      <div class="field">
+        <label>IPR Performed</label>
+        <div class="toggle-group">
+          <label><input type="radio" name="fuf-ipr" value="None"><span>None</span></label>
+          <label><input type="radio" name="fuf-ipr" value="Done this visit"><span>Done this visit</span></label>
+        </div>
+      </div>
+      <!-- IPR contact chart — shown when IPR = "Done this visit" -->
+      <div id="fuf-ipr-chart-wrap" class="ipr-box" style="display:none;">
+        <div class="ipr-box-title">IPR — select contact areas &amp; record amount (mm)</div>
+        <div class="ipr-arch-label">Upper</div>
+        <div class="ipr-row" id="fuf-ipr-row-upper"></div>
+        <div class="ipr-arch-label">Lower</div>
+        <div class="ipr-row" id="fuf-ipr-row-lower"></div>
+        <div class="ipr-hint">Tap the small box between two adjacent teeth to select that contact, then enter the amount in mm.</div>
+        <div class="ipr-list" id="fuf-ipr-list"></div>
+        <div class="ipr-total" id="fuf-ipr-total"></div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>Method</label>
+          <div class="toggle-group">
+            <label><input type="checkbox" id="fuf-ipr-strips"><span>Strips</span></label>
+            <label><input type="checkbox" id="fuf-ipr-disc"><span>Disc</span></label>
+            <label><input type="checkbox" id="fuf-ipr-bur"><span>Bur</span></label>
+          </div>
+        </div>
+        <div class="field"><label>IPR Notes</label><input type="text" id="fuf-ipr-notes" placeholder="Additional IPR notes (optional)"></div>
+      </div>
     </div>
   </div>
 
