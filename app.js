@@ -530,6 +530,8 @@ function applyNotationToCharts() {
   document.querySelectorAll('.mini-tooth[data-fdi]').forEach(el => {
     el.textContent = toothLabel(parseInt(el.dataset.fdi));
   });
+  // IPR contact chart (Aligner Follow-Up)
+  if (typeof iprRender === 'function') iprRender();
 }
 
 function setNotation(system) {
@@ -1003,6 +1005,12 @@ function collectFormData(tab) {
 
       S('Procedures This Visit');
       R('IPR',        radio('fua-ipr'));
+      if (IPR_ACTIVE_VALUES.includes(radio('fua-ipr'))) {
+        const iprS = iprSummary();
+        if (iprS.upper.length) R('IPR — Upper', iprS.upper.join(',  '));
+        if (iprS.lower.length) R('IPR — Lower', iprS.lower.join(',  '));
+        if (iprS.count)        R('IPR total', (iprS.total ? iprS.total + ' mm' : '— mm') + ' across ' + iprS.count + ' contact' + (iprS.count > 1 ? 's' : ''));
+      }
       R('IPR details',get('fua-ipr-detail'));
       const att=[];
       if(isChk('fua-att-add'))    att.push('Added');
@@ -1789,7 +1797,7 @@ function printSummary() {
   }
 
   // جلب الـ CSS الخارجي وتضمينه في نافذة الطباعة
-  fetch('./app.css')
+  fetch(document.querySelector('link[rel="stylesheet"][href*="app.css"]')?.href || './app.css', { cache: 'no-cache' })
     .then(r => r.text())
     .then(css => {
       printWin.document.write(`<!DOCTYPE html>
@@ -1841,52 +1849,95 @@ body { background: white !important; }
 }
 
 // ── Save / Load / Clear ────────────────────────────────────────────────
+// ══════════════════════════════════════════════════════════════
+// UNIFIED TAB PERSISTENCE
+// ONE collector used by BOTH manual save and auto-save, so they can never
+// drift apart again (the old auto-save silently skipped several states).
+// ══════════════════════════════════════════════════════════════
+const TAB_WIRE_IDS = {
+  'bond':     ['bond-wire-selector'],
+  'fu-fixed': ['fuf-wire-selector','fuf-aux-wire-upper','fuf-aux-wire-lower'],
+  'emergency':['em-wire-selector'],
+  'referred': ['ref-wire-selector'],
+};
+
+function collectTabData(tab) {
+  const panel = document.getElementById('panel-' + tab);
+  if (!panel) return null;
+  if (tab === 'tad' && tadActiveScrewIdx >= 0 && tadScrews[tadActiveScrewIdx]) tadCollectScrew(tadActiveScrewIdx);
+
+  const data = { _tab: tab };
+  panel.querySelectorAll('input,select,textarea').forEach(el => {
+    if (!el.id && !el.name) return;
+    if (el.closest('#tad-screws-container')) return; // TAD screws are saved as structured state below
+    if (el.type === 'checkbox') data[el.id] = el.checked;
+    else if (el.type === 'radio') { if (el.checked) data['radio__' + el.name] = el.value; }
+    else if (el.id) data[el.id] = el.value;
+  });
+
+  (TAB_WIRE_IDS[tab] || []).forEach(cid => {
+    if (wireState[cid]) data['wires__' + cid] = wireState[cid];
+  });
+
+  if (tab === 'exam')      data['__teeth'] = { ...toothState };
+  if (tab === 'plan')      data['_ext_chart'] = [...extChartSet];
+  if (tab === 'referred')  data['_ref_ext_chart'] = [...refExtChartSet];
+  if (tab === 'referral')  data['_rfl_chart'] = [...rflChartSet];
+  if (tab === 'retention') {
+    data['_ret_chart_upper'] = [...retChartSets.upper];
+    data['_ret_chart_lower'] = [...retChartSets.lower];
+  }
+  if (tab === 'emergency') {
+    data['_em_pills'] = [...activeEmPills];
+    const sets = {};
+    Object.keys(emChartSets).forEach(k => { sets[k] = [...emChartSets[k]]; });
+    data['_em_chart_sets'] = sets;
+  }
+  if (tab === 'fu-fixed') {
+    data['_lig_upper_short'] = [...ligSelectedTeeth.upper.short];
+    data['_lig_upper_fig8']  = [...ligSelectedTeeth.upper.fig8];
+    data['_lig_lower_short'] = [...ligSelectedTeeth.lower.short];
+    data['_lig_lower_fig8']  = [...ligSelectedTeeth.lower.fig8];
+    data['_fu_tad_fuf'] = fuTadState['fuf'];
+    const rb = {};
+    rebondActions.forEach(a => { rb[a] = [...rebondChartSets[a]]; });
+    data['_rebond_sets'] = rb;
+  }
+  if (tab === 'fu-aligner') {
+    data['_fu_tad_fua'] = fuTadState['fua'];
+    data['_ipr_contacts'] = JSON.parse(JSON.stringify(iprContacts));
+  }
+  if (tab === 'tad') data['_tad_screws'] = JSON.parse(JSON.stringify(tadScrews));
+  return data;
+}
+
+// Returns true on success. Never throws (localStorage may be full / blocked).
+function persistTab(tab) {
+  try {
+    const data = collectTabData(tab);
+    if (!data) return false;
+    localStorage.setItem('ortho_v4_' + tab, JSON.stringify(data));
+    localStorage.setItem('ortho_v4_autosave_time', Date.now().toString());
+    return true;
+  } catch (err) {
+    console.warn('persistTab failed for', tab, err);
+    return false;
+  }
+}
+
 function saveCurrentForm() {
-  const panel = document.querySelector('.tab-panel.active');
-  const data  = { _tab: currentTab };
-  panel.querySelectorAll('input,select,textarea').forEach(el=>{
-    if(!el.id&&!el.name) return;
-    if(el.type==='checkbox') data[el.id]=el.checked;
-    else if(el.type==='radio'){ if(el.checked) data['radio__'+el.name]=el.value; }
-    else if(el.id) data[el.id]=el.value;
-  });
-  // Save wire states for this panel
-  ['bond-wire-selector','fuf-wire-selector','em-wire-selector','ref-wire-selector'].forEach(cid=>{
-    if(wireState[cid]) data['wires__'+cid]=wireState[cid];
-  });
-  if(currentTab==='fu-fixed'){
-    // FIX: save short and fig8 sets separately as arrays
-    data['_lig_upper_short']=[...ligSelectedTeeth.upper.short];
-    data['_lig_upper_fig8']=[...ligSelectedTeeth.upper.fig8];
-    data['_lig_lower_short']=[...ligSelectedTeeth.lower.short];
-    data['_lig_lower_fig8']=[...ligSelectedTeeth.lower.fig8];
-    // Aux wire states
-    ['upper','lower'].forEach(arch=>{
-      const cid=`fuf-aux-wire-${arch}`;
-      if(wireState[cid]) data['wires__'+cid]=wireState[cid];
-    });
-  }
-  if(currentTab==='emergency') data['_em_pills']=[...activeEmPills];
-  if(currentTab==='fu-fixed')  data['_fu_tad_fuf']=fuTadState['fuf'];
-  if(currentTab==='fu-aligner') data['_fu_tad_fua']=fuTadState['fua'];
-  if(currentTab==='plan') data['_ext_chart']=[...extChartSet];
-  if(currentTab==='referred') data['_ref_ext_chart']=[...refExtChartSet];
-  if(currentTab==='referral') data['_rfl_chart']     =[...rflChartSet];
-  if(currentTab==='retention'){
-    data['_ret_chart_upper']=[...retChartSets.upper];
-    data['_ret_chart_lower']=[...retChartSets.lower];
-  }
-  if(currentTab==='exam') data['__teeth']={...toothState};
-  localStorage.setItem('ortho_v4_'+currentTab, JSON.stringify(data));
-  showToast('💾 Draft saved!','success');
+  if (persistTab(currentTab)) showToast('💾 Draft saved!','success');
+  else showToast('❌ Could not save — browser storage unavailable or full','error');
 }
 
 function loadForm(tab) {
   const saved = localStorage.getItem('ortho_v4_'+tab);
   if(!saved) return;
-  const data = JSON.parse(saved);
+  let data;
+  try { data = JSON.parse(saved); } catch(err) { console.warn('Corrupt draft for', tab, err); return; }
   const panel = document.getElementById('panel-'+tab);
   if(!panel) return;
+  let restoredScrews = null;
 
   Object.keys(data).forEach(key=>{
     if(key==='_tab') return;
@@ -1994,6 +2045,31 @@ function loadForm(tab) {
       }
       return;
     }
+    if(key==='_ipr_contacts'){
+      Object.keys(iprContacts).forEach(k => delete iprContacts[k]);
+      Object.assign(iprContacts, data[key] || {});
+      return;
+    }
+    if(key==='_em_chart_sets'){
+      Object.keys(data[key] || {}).forEach(val => {
+        if (!emChartSets[val]) emChartSets[val] = new Set();
+        emChartSets[val].clear();
+        data[key][val].forEach(n => emChartSets[val].add(n));
+      });
+      return;
+    }
+    if(key==='_rebond_sets'){
+      Object.keys(data[key] || {}).forEach(a => {
+        if (!rebondChartSets[a]) return;
+        rebondChartSets[a].clear();
+        data[key][a].forEach(n => rebondChartSets[a].add(n));
+      });
+      return;
+    }
+    if(key==='_tad_screws'){
+      restoredScrews = Array.isArray(data[key]) ? data[key] : null;
+      return;
+    }
     if(key==='_fu_tad_fuf'){
       fuTadState['fuf'] = data[key] || [];
       if(isChk('fuf-has-tad')) fuTadRender('fuf');
@@ -2052,6 +2128,37 @@ function loadForm(tab) {
       else el.value=data[key];
     }
   });
+  // ── Post-restore: re-draw charts / cards that depend on restored state ──
+  if (tab === 'emergency') {
+    activeEmPills.forEach(val => {
+      const chartKey = val.replace(/[^a-z0-9]/gi,'-').toLowerCase();
+      const wrap = document.getElementById(`em-chart-wrap-${chartKey}`);
+      if (!wrap || !emChartSets[val]) return;
+      wrap.style.display = '';
+      buildMiniChart(`em-chart-row-${chartKey}`, emChartSets[val], () => {
+        const lbl = document.getElementById(`em-chart-sel-${chartKey}`);
+        if (lbl) lbl.textContent = selectedLabel(emChartSets[val]);
+      }, val === 'De-bonded molar tube' ? molarTeeth : null);
+      const lbl = document.getElementById(`em-chart-sel-${chartKey}`);
+      if (lbl) lbl.textContent = selectedLabel(emChartSets[val]);
+    });
+  }
+  if (tab === 'fu-fixed') {
+    rebondActions.forEach(a => {
+      if (!isChk(a)) return;
+      toggleRebondChart(a);
+      const lbl = document.getElementById(`${a}-chart-selected`);
+      if (lbl) lbl.textContent = selectedLabel(rebondChartSets[a]);
+    });
+  }
+  if (tab === 'tad' && restoredScrews && restoredScrews.length) {
+    tadScrews = restoredScrews;
+    tadActiveScrewIdx = -1;
+    tadRenderTabs();
+    tadSwitchScrew(0);
+  }
+  if (tab === 'fu-aligner') iprRender();
+
   updateProgress();
   updateBondSummary();
   // استعادة حالة occ cant details بعد تحميل المسودة
@@ -2239,6 +2346,10 @@ function clearCurrentForm() {
   const alignerPct=document.getElementById('aligner-pct');
   if(alignerFill) alignerFill.style.width='0%';
   if(alignerPct)  alignerPct.textContent='Fill in aligner numbers above';
+
+  // 3q-2. IPR contacts (Aligner Follow-Up)
+  Object.keys(iprContacts).forEach(k => delete iprContacts[k]);
+  iprRender();
 
   // 3r. GMD change indicators
   ['fug-oj-change','fug-ob-change','fug-lfh-change'].forEach(id=>{
@@ -2493,6 +2604,140 @@ function toggleLigChart(arch) {
   if (shortOn || fig8On) buildLigMiniChart(arch);
 }
 
+
+// ══════════════════════════════════════════════════════════════
+// IPR CONTACT CHART — Aligner Follow-Up
+// Shown when IPR = "Done this visit" or "Partially done". The user selects
+// the contact areas BETWEEN adjacent teeth and records the IPR amount (mm).
+// State key = "<FDI a>-<FDI b>" (always FDI, so it survives notation changes)
+// ══════════════════════════════════════════════════════════════
+const IPR_ACTIVE_VALUES = ['Done this visit', 'Partially done'];
+const iprContacts = {};   // { "11-21": { arch:'upper', a:11, b:21, mm:'0.3' } }
+
+function iprPairs(arch) {
+  const teeth = arch === 'upper' ? upperTeeth : lowerTeeth;
+  const pairs = [];
+  for (let i = 0; i < teeth.length - 1; i++) pairs.push([teeth[i], teeth[i + 1]]);
+  return pairs;
+}
+
+function iprFormatMm(v) {
+  const n = parseFloat(v);
+  return isNaN(n) ? '' : String(parseFloat(n.toFixed(2)));
+}
+
+function iprRender() {
+  const wrap = document.getElementById('fua-ipr-chart-wrap');
+  if (!wrap) return;
+  const on = IPR_ACTIVE_VALUES.includes(radio('fua-ipr'));
+  wrap.style.display = on ? '' : 'none';
+  if (!on) return;
+
+  ['upper', 'lower'].forEach(arch => {
+    const row = document.getElementById('fua-ipr-row-' + arch);
+    if (!row) return;
+    row.innerHTML = '';
+    const teeth = arch === 'upper' ? upperTeeth : lowerTeeth;
+    teeth.forEach((num, i) => {
+      const t = document.createElement('div');
+      t.className = 'ipr-tooth';
+      t.textContent = toothLabel(num);
+      row.appendChild(t);
+      if (i < teeth.length - 1) {
+        const next = teeth[i + 1];
+        const key  = num + '-' + next;
+        const btn  = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ipr-contact' + (i === 7 ? ' midline' : '') + (iprContacts[key] ? ' selected' : '');
+        btn.dataset.key = key;
+        btn.title = toothLabel(num) + ' / ' + toothLabel(next);
+        btn.textContent = iprContacts[key] ? (iprFormatMm(iprContacts[key].mm) || '•') : '';
+        btn.onclick = () => iprToggle(arch, num, next);
+        row.appendChild(btn);
+      }
+    });
+  });
+  iprRenderList();
+}
+
+function iprToggle(arch, a, b) {
+  const key = a + '-' + b;
+  const adding = !iprContacts[key];
+  if (adding) iprContacts[key] = { arch, a, b, mm: '' };
+  else delete iprContacts[key];
+  iprRender();
+  if (adding) {
+    const inp = document.querySelector(`#fua-ipr-list input[data-key="${key}"]`);
+    if (inp) inp.focus({ preventScroll: true });
+  }
+}
+
+function iprRenderList() {
+  const list = document.getElementById('fua-ipr-list');
+  if (!list) return;
+  list.innerHTML = '';
+  ['upper', 'lower'].forEach(arch => {
+    iprPairs(arch).forEach(([a, b]) => {
+      const key = a + '-' + b;
+      const c = iprContacts[key];
+      if (!c) return;
+      const item = document.createElement('div');
+      item.className = 'ipr-item';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'ipr-item-label';
+      lbl.innerHTML = '<small>' + (arch === 'upper' ? 'U' : 'L') + '</small>' + toothLabel(a) + ' / ' + toothLabel(b);
+
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.step = '0.05'; inp.min = '0'; inp.max = '2';
+      inp.placeholder = 'mm'; inp.value = c.mm || '';
+      inp.dataset.key = key;
+      inp.setAttribute('inputmode', 'decimal');
+      inp.oninput = () => {
+        c.mm = inp.value;
+        const btn = document.querySelector(`#fua-ipr-chart-wrap .ipr-contact[data-key="${key}"]`);
+        if (btn) btn.textContent = iprFormatMm(c.mm) || '•';
+        iprRenderTotal();
+      };
+
+      const unit = document.createElement('span');
+      unit.className = 'ipr-item-unit'; unit.textContent = 'mm';
+
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'ipr-item-del'; del.title = 'Remove'; del.textContent = '✕';
+      del.onclick = () => iprToggle(arch, a, b);
+
+      item.append(lbl, inp, unit, del);
+      list.appendChild(item);
+    });
+  });
+  iprRenderTotal();
+}
+
+function iprSummary() {
+  const out = { upper: [], lower: [], count: 0, total: 0 };
+  ['upper', 'lower'].forEach(arch => {
+    iprPairs(arch).forEach(([a, b]) => {
+      const c = iprContacts[a + '-' + b];
+      if (!c) return;
+      const mm = iprFormatMm(c.mm);
+      out[arch].push(toothLabel(a) + '/' + toothLabel(b) + (mm ? ' ' + mm + ' mm' : ''));
+      out.count++;
+      if (mm) out.total += parseFloat(mm);
+    });
+  });
+  out.total = parseFloat(out.total.toFixed(2));
+  return out;
+}
+
+function iprRenderTotal() {
+  const el = document.getElementById('fua-ipr-total');
+  if (!el) return;
+  const s = iprSummary();
+  el.textContent = s.count
+    ? `Total IPR: ${s.total} mm — ${s.count} contact${s.count > 1 ? 's' : ''}`
+    : '';
+}
 
 // ── Extraction chart toggle (Treatment Plan tab) ───────────────────────
 function toggleExtChart() {
@@ -3334,49 +3579,9 @@ function hideAutosaveIndicator() {
   if (el) el.className = 'autosave-indicator';
 }
 
-// Silent auto-save for a single tab
+// Silent auto-save for a single tab (uses the SAME collector as manual save)
 function autoSaveTab(tab) {
-  // Re-use the existing saveCurrentForm logic but for a specific tab
-  const savedTab = currentTab;
-  // Temporarily switch context for collection
-  const panel = document.getElementById('panel-' + tab);
-  if (!panel) return;
-
-  const data = { _tab: tab };
-  panel.querySelectorAll('input,select,textarea').forEach(el => {
-    if (!el.id && !el.name) return;
-    if (el.type === 'checkbox') data[el.id] = el.checked;
-    else if (el.type === 'radio') { if (el.checked) data['radio__' + el.name] = el.value; }
-    else if (el.id) data[el.id] = el.value;
-  });
-
-  // Wire states
-  ['bond-wire-selector','fuf-wire-selector','em-wire-selector','ref-wire-selector'].forEach(cid => {
-    if (wireState[cid]) data['wires__' + cid] = wireState[cid];
-  });
-  if (tab === 'fu-fixed') {
-    // Save short and fig8 sets separately as arrays
-    data['_lig_upper_short'] = [...ligSelectedTeeth.upper.short];
-    data['_lig_upper_fig8']  = [...ligSelectedTeeth.upper.fig8];
-    data['_lig_lower_short'] = [...ligSelectedTeeth.lower.short];
-    data['_lig_lower_fig8']  = [...ligSelectedTeeth.lower.fig8];
-    ['upper','lower'].forEach(arch => {
-      const cid = `fuf-aux-wire-${arch}`;
-      if (wireState[cid]) data['wires__' + cid] = wireState[cid];
-    });
-  }
-  if (tab === 'emergency') data['_em_pills'] = [...activeEmPills];
-  if (tab === 'exam')      data['__teeth']   = { ...toothState };
-  if (tab === 'referred')  data['_ref_ext_chart'] = [...refExtChartSet];
-  if (tab === 'referral')  data['_rfl_chart']      = [...rflChartSet];
-  if (tab === 'retention') {
-    data['_ret_chart_upper'] = [...retChartSets.upper];
-    data['_ret_chart_lower'] = [...retChartSets.lower];
-  }
-
-  localStorage.setItem('ortho_v4_' + tab, JSON.stringify(data));
-  localStorage.setItem('ortho_v4_autosave_time', Date.now().toString());
-  markSaved(tab);
+  if (persistTab(tab)) markSaved(tab);
 }
 
 // Auto-save all tabs that have unsaved changes
@@ -3394,13 +3599,38 @@ function runAutoSave() {
   }, 120);
 }
 
-// Listen for ANY change in the page and mark current tab dirty
+// Listen for ANY change in the page, mark the current tab dirty and
+// schedule a debounced auto-save (1.5 s after the last change).
+let autoSaveTimer = null;
+function scheduleAutoSave() {
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(runAutoSave, 1500);
+}
 function onAnyChange() {
   markUnsaved();
+  scheduleAutoSave();
 }
 
 document.addEventListener('input',  onAnyChange);
 document.addEventListener('change', onAnyChange);
+// Charts, pills, chips and buttons change state WITHOUT firing input/change,
+// so those edits used to be missed by auto-save entirely.
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (!t || !t.closest) return;
+  if (!t.closest('.tab-panel') || t.closest('.section-header')) return;
+  onAnyChange();
+});
+
+// Immediate, silent save of everything dirty (used when the page is hidden/closed)
+function flushAutoSave() {
+  clearTimeout(autoSaveTimer);
+  [...unsavedTabs].forEach(tab => autoSaveTab(tab));
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushAutoSave();
+});
+window.addEventListener('pagehide', flushAutoSave);
 
 // Override saveCurrentForm to also clear unsaved mark
 const _origSave = saveCurrentForm;
@@ -3419,17 +3649,8 @@ clearCurrentForm = function() {
 // Run auto-save every 60 seconds
 setInterval(runAutoSave, 60_000);
 
-// ── beforeunload — warn if there are unsaved changes ──────────────────
-window.addEventListener('beforeunload', e => {
-  if (unsavedTabs.size === 0) return; // nothing unsaved → let go freely
-
-  // Auto-save silently first so data is not lost even if user leaves
-  [...unsavedTabs].forEach(tab => autoSaveTab(tab));
-
-  // Still show browser confirm dialog as an extra warning
-  e.preventDefault();
-  e.returnValue = ''; // required for Chrome to show the dialog
-});
+// ── beforeunload — changes are saved silently (no browser prompt needed) ──
+window.addEventListener('beforeunload', flushAutoSave);
 
 // ── Keyboard Shortcuts ────────────────────────────────────────────────
 // Ctrl/Cmd+S  → Save draft
@@ -3494,6 +3715,9 @@ function cycleTab(dir) {
 
     // Extraction chart
     if (name === 'plan-ext')            toggleExtChart();
+
+    // IPR contact chart (Aligner Follow-Up)
+    if (name === 'fua-ipr')             iprRender();
 
     // TAD status
     if (id === 'fuf-has-tad')           toggleTadStatus('fuf');

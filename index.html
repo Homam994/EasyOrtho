@@ -25,7 +25,7 @@
      Designed & Developed by Dr. Mohammed Homam Alsamman
      Architecture: index.html + app.css + app.js (split for maintainability)
 ═══════════════════════════════════════════════════════════════════ -->
-<link rel="stylesheet" href="./app.css">
+<link rel="stylesheet" href="./app.css?v=202612101700">
 </head>
 <body>
 
@@ -2089,7 +2089,7 @@
             <label><input type="radio" name="fua-ipr" value="Done this visit"><span>Done this visit</span></label>
             <label><input type="radio" name="fua-ipr" value="Partially done"><span>Partially done</span></label>
           </div>
-          <input type="text" id="fua-ipr-detail" placeholder="IPR details: locations, amounts..." style="margin-top:5px;">
+          <input type="text" id="fua-ipr-detail" placeholder="Additional IPR notes (optional)" style="margin-top:5px;">
         </div>
         <div class="field">
           <label>Attachments</label>
@@ -2101,6 +2101,17 @@
           </div>
           <input type="text" id="fua-att-notes" placeholder="Teeth involved..." style="margin-top:5px;">
         </div>
+      </div>
+      <!-- IPR contact chart — shown when IPR = "Done this visit" or "Partially done" -->
+      <div id="fua-ipr-chart-wrap" class="ipr-box" style="display:none;">
+        <div class="ipr-box-title">IPR — select contact areas &amp; record amount (mm)</div>
+        <div class="ipr-arch-label">Upper</div>
+        <div class="ipr-row" id="fua-ipr-row-upper"></div>
+        <div class="ipr-arch-label">Lower</div>
+        <div class="ipr-row" id="fua-ipr-row-lower"></div>
+        <div class="ipr-hint">Tap the small box between two adjacent teeth to select that contact, then enter the amount in mm.</div>
+        <div class="ipr-list" id="fua-ipr-list"></div>
+        <div class="ipr-total" id="fua-ipr-total"></div>
       </div>
       <div class="grid-2">
         <div class="field">
@@ -4115,6 +4126,6 @@
   <span class="footer-copy">© 2025 All Rights Reserved</span>
 </footer>
 
-<script src="./app.js"></script>
+<script src="./app.js?v=202612101700"></script>
 </body>
 </html>

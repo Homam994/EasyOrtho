@@ -1,6 +1,6 @@
 // EasyOrtho Service Worker
 // Build: 202605011148 — update this timestamp on every deploy to force cache refresh
-const VERSION = '202612072000';
+const VERSION = '202612101700';
 const CACHE    = 'easyortho-' + VERSION;
 
 // ── Core files to cache (ALL files must be listed here) ───────────────
@@ -8,8 +8,8 @@ const CACHE    = 'easyortho-' + VERSION;
 const CORE = [
   './index.html',
   './admin.html',
-  './app.css',       // ← NEW: extracted stylesheet
-  './app.js',        // ← NEW: extracted script
+  './app.css?v=202612101700',   // keep ?v= identical to the one in index.html
+  './app.js?v=202612101700',    // keep ?v= identical to the one in index.html
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -21,7 +21,7 @@ self.addEventListener('install', e => {
   console.log('[SW] Installing version', VERSION);
   e.waitUntil(
     caches.open(CACHE)
-      .then(c => c.addAll(CORE).catch(err => console.warn('[SW] Cache addAll partial fail:', err)))
+      .then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'reload' }))).catch(err => console.warn('[SW] Cache addAll partial fail:', err)))
       .then(() => self.skipWaiting()) // activate immediately
   );
 });
@@ -52,8 +52,9 @@ self.addEventListener('activate', e => {
   );
 });
 
-// ── Fetch: stale-while-revalidate strategy ─────────────────────────────
-// Serve from cache instantly, update cache in background
+// ── Fetch: NETWORK-FIRST (always fresh when online, cache when offline) ──
+// The old stale-while-revalidate strategy + 1-year immutable HTTP caching made
+// phones keep serving an outdated app.css/app.js (old blue theme).
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
 
@@ -66,18 +67,20 @@ self.addEventListener('fetch', e => {
   }
 
   e.respondWith(
-    caches.open(CACHE).then(cache =>
-      cache.match(e.request).then(cached => {
-        // Fetch fresh copy in background
-        const fetchPromise = fetch(e.request).then(response => {
-          if (response.ok) cache.put(e.request, response.clone());
-          return response;
-        }).catch(() => null);
-
-        // Return cached immediately if available, else wait for network
-        return cached || fetchPromise;
+    fetch(e.request, { cache: 'no-cache' })
+      .then(response => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then(cache => cache.put(e.request, copy));
+        }
+        return response;
       })
-    )
+      .catch(() =>
+        caches.open(CACHE).then(cache =>
+          cache.match(e.request, { ignoreSearch: true })
+            .then(cached => cached || cache.match('./index.html'))
+        )
+      )
   );
 });
 
