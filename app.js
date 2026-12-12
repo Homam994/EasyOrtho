@@ -2663,6 +2663,7 @@ function iprRender(p) {
   ['upper', 'lower'].forEach(arch => {
     const row = document.getElementById(`${p}-ipr-row-${arch}`);
     if (!row) return;
+    const prevScroll = row.scrollLeft;   // keep position — every tap re-draws the row
     row.innerHTML = '';
     const teeth = arch === 'upper' ? upperTeeth : lowerTeeth;
     teeth.forEach((num, i) => {
@@ -2683,8 +2684,22 @@ function iprRender(p) {
         row.appendChild(btn);
       }
     });
+    if (row.dataset.centered) row.scrollLeft = prevScroll;
+    else if (row.clientWidth && row.scrollWidth > row.clientWidth) {
+      row.scrollLeft = (row.scrollWidth - row.clientWidth) / 2;   // first open: start at the midline
+      row.dataset.centered = '1';
+    }
   });
+  iprSyncRows(p);
   iprRenderList(p);
+}
+
+// Upper and lower rows scroll together so contacts stay aligned
+function iprSyncRows(p) {
+  const rows = ['upper', 'lower'].map(a => document.getElementById(`${p}-ipr-row-${a}`)).filter(Boolean);
+  rows.forEach(r => {
+    r.onscroll = () => rows.forEach(o => { if (o !== r && Math.abs(o.scrollLeft - r.scrollLeft) > 1) o.scrollLeft = r.scrollLeft; });
+  });
 }
 
 function iprToggle(p, arch, a, b) {

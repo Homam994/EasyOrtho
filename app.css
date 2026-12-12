@@ -795,10 +795,13 @@ textarea { resize: vertical; min-height: 58px; line-height: 1.5; }
 /* ══════════════════════════════════════════════════
    IPR CONTACT CHART (Aligner Follow-Up)
 ══════════════════════════════════════════════════ */
-.ipr-box { padding: 10px 12px; background: var(--grey-50); border: 1.5px solid var(--teal-mid); border-radius: 9px; }
+.ipr-box { padding: 10px 12px; background: var(--grey-50); border: 1.5px solid var(--teal-mid); border-radius: 9px;
+  /* grid item: without min-width:0 the 31-element row forces the whole card wider than the screen */
+  min-width: 0; max-width: 100%; box-sizing: border-box; }
 .ipr-box-title { font-size: 0.68rem; font-weight: 700; color: var(--teal); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
 .ipr-arch-label { font-size: 0.64rem; font-weight: 700; color: var(--grey-400); text-transform: uppercase; letter-spacing: 0.06em; margin: 6px 0 3px; }
-.ipr-row { display: flex; align-items: center; gap: 2px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.ipr-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; width: 100%; max-width: 100%; min-width: 0;
+  overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; padding: 4px 3px 6px; scrollbar-width: thin; }
 .ipr-tooth {
   width: 22px; height: 26px; flex-shrink: 0; border: 1.5px solid var(--grey-200); border-radius: 5px;
   background: var(--white); color: var(--grey-600); font-size: 0.6rem; font-weight: 700;
@@ -827,9 +830,10 @@ textarea { resize: vertical; min-height: 58px; line-height: 1.5; }
 .ipr-total { font-size: 0.76rem; font-weight: 700; color: var(--teal); margin-top: 8px; }
 
 @media (max-width: 768px) {
-  .ipr-tooth, .ipr-contact { width: 19px; height: 24px; }
-  .ipr-tooth { font-size: 0.52rem; }
-  .ipr-contact { font-size: 0.5rem; }
+  /* teeth are labels only (narrow); contacts are the tap targets (wider) — row scrolls sideways */
+  .ipr-tooth { width: 17px; height: 30px; font-size: 0.5rem; border-radius: 4px; }
+  .ipr-contact { width: 26px; height: 30px; font-size: 0.52rem; border-radius: 6px; }
+  .ipr-hint::after { content: " Swipe sideways to see all teeth."; }
   .ipr-item { flex: 1 1 100%; }
   .ipr-item-label { flex: 1; }
 }
